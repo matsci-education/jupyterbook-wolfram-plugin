@@ -36,6 +36,14 @@ jobs:
           print("spec ok:", spec["name"])
           '
 
+      - name: wolfram.mjs parses
+        run: node --check wolfram.mjs
+
+      # The two plugins are meant to be interchangeable on the same content and
+      # the same manifest. Nothing enforces that but this check.
+      - name: wolfram.mjs matches wolfram.py
+        run: ./scripts/check_equivalence.py .
+
       - name: Cell digests are stable
         # The digests key the committed manifest. If this drifts, every cached
         # deployment silently turns into a "not deployed" placeholder.

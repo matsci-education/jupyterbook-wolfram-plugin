@@ -18,8 +18,23 @@ tooling installed.
 
 ## Installation
 
-MyST loads executable plugins from local files only — it will not fetch a `.py` plugin
-from a URL — so copy `wolfram.py` into your project:
+The plugin ships in two interchangeable forms. **Use the JavaScript one** unless you need
+the authoring CLI on the same file:
+
+```yaml
+# myst.yml — nothing to copy, nothing to install
+project:
+  plugins:
+    - https://raw.githubusercontent.com/matsci-education/jupyterbook-wolfram-plugin/main/wolfram.mjs
+```
+
+Pin a version by replacing `main` with a tag or commit SHA.
+
+<details>
+<summary>Or the Python plugin, if you prefer one file for both roles</summary>
+
+MyST resolves plugin paths with [`allowRemote: info.type !== 'executable'`](https://github.com/jupyter-book/mystmd/blob/main/packages/myst-cli/src/config.ts),
+so an executable plugin cannot be fetched from a URL — copy it in:
 
 ```sh
 curl -O https://raw.githubusercontent.com/matsci-education/jupyterbook-wolfram-plugin/main/wolfram.py
@@ -33,13 +48,31 @@ project:
     - type: executable
       path: wolfram.py
 ```
+</details>
 
-That is the only file you copy. The browser-side widget is **not** vendored: the plugin
-points MyST's `esm` field at
-[`wolfram-notebook.mjs`](wolfram-notebook.mjs)'s published URL, and MyST fetches and
-content-hashes it into your site at build time. To vendor it anyway — for offline builds,
-or while hacking on the widget — drop a copy named `wolfram-notebook.mjs` next to your
-`myst.yml` and the plugin will prefer it automatically.
+Either way the browser-side widget is **not** vendored: the plugin points MyST's `esm`
+field at [`wolfram-notebook.mjs`](wolfram-notebook.mjs)'s published URL, and MyST fetches
+and content-hashes it into your site at build time. To vendor it anyway — for offline
+builds, or while hacking on the widget — drop a copy named `wolfram-notebook.mjs` next to
+your `myst.yml` and the plugin will prefer it automatically.
+
+### The two plugins are equivalent
+
+`wolfram.mjs` and `wolfram.py` implement the same directives, the same chained digests,
+the same manifest format, and emit the same AST — they are interchangeable on the same
+content and the same manifest, and you can switch between them at any time without
+redeploying anything. [`scripts/check_equivalence.py`](scripts/check_equivalence.py)
+builds this site twice, once with each, and compares the output field for field
+(including key order); CI runs it on every push.
+
+They differ in exactly two places:
+
+- **Authoring CLI.** `--scaffold`, `--hash`, `--hash-chain` and `--record` live only in
+  `wolfram.py`. A `.mjs` is imported by MyST, not executed, so it has no command line.
+- **Invalid input.** A malformed cell — two markers, or a marker with nothing after it —
+  makes `wolfram.py` exit non-zero, which aborts the whole page with a Python traceback
+  and produces no output for it. `wolfram.mjs` reports a located error and builds the
+  rest of the page.
 
 ## How it works
 
@@ -151,12 +184,14 @@ Two fixture notebooks exercise these conversions and make handy references:
 
 | Path | What it is |
 | --- | --- |
-| `wolfram.py` | The plugin: directives, transform, deploy logic, and authoring CLI |
+| `wolfram.mjs` | The plugin as a URL-loadable JavaScript module (recommended) |
+| `wolfram.py` | The same plugin as an executable, plus the authoring CLI |
 | `wolfram-notebook.mjs` | Client-side anywidget renderer |
 | `myst.yml` | Demo site config; loads the local plugin |
 | `.jupyter-book-wolfram/deployments.json` | Committed manifest of deployed cloud objects |
 | `notebooks/` | Source `.nb` notebooks for scaffolding/embedding, including scaffold fixtures |
 | `index.md`, `01.*.md`, `02.*.md` | Demo pages |
+| `scripts/check_equivalence.py` | Asserts the two plugins emit identical output |
 
 ## Environment variables
 
@@ -166,15 +201,6 @@ Two fixture notebooks exercise these conversions and make handy references:
 | `JUPYTER_BOOK_WOLFRAM_CLOUD_PATH` | Cloud object path prefix (default `myst-widgets`) |
 | `JUPYTER_BOOK_WOLFRAM_CLOUD_BASE` | Alternate `CloudBase` |
 | `JUPYTER_BOOK_WOLFRAM_ESM` | Override the widget ESM path or URL |
-
-## Roadmap
-
-MyST only allows *JavaScript* plugins to be loaded from a URL
-([`allowRemote: info.type !== 'executable'`](https://github.com/jupyter-book/mystmd/blob/main/packages/myst-cli/src/config.ts)),
-which is why installation copies a file today. The MyST-facing half of the plugin —
-directives, transform, chained hashing, manifest I/O, and the `wolframscript` call — is
-slated to be rewritten as `wolfram.mjs`, so `myst.yml` will need only a URL and nothing
-copied. `wolfram.py` would then keep just the `--scaffold` authoring CLI.
 
 ## License
 
