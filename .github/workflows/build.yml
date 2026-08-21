@@ -1,0 +1,120 @@
+# Builds the demo site with no Wolfram tooling installed — the path every
+# co-author and CI runner takes. Cached deployments must resolve from the
+# committed manifest, and a cache miss must warn rather than fail.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Install mystmd
+        run: npm install -g mystmd
+
+      - name: Plugin is executable
+        run: |
+          test -x wolfram.py || { echo "wolfram.py is not executable"; exit 1; }
+
+      - name: Plugin spec
+        run: |
+          ./wolfram.py | python3 -c '
+          import json, sys
+          spec = json.load(sys.stdin)
+          assert [d["name"] for d in spec["directives"]] == ["wolfram", "wolfram-notebook"], spec
+          assert [t["name"] for t in spec["transforms"]] == ["wolfram-cloud"], spec
+          print("spec ok:", spec["name"])
+          '
+
+      - name: Cell digests are stable
+        # The digests key the committed manifest. If this drifts, every cached
+        # deployment silently turns into a "not deployed" placeholder.
+        run: |
+          python3 - <<'PY' | ./wolfram.py --hash-chain > digests.txt
+          import re, pathlib
+          lines = pathlib.Path("01.classical_mechanics.md").read_text().splitlines()
+          cells, i = [], 0
+          while i < len(lines):
+              m = re.match(r'^(:{3,})\{wolfram\}\s*$', lines[i])
+              if m:
+                  fence, i, body = m.group(1), i + 1, []
+                  while i < len(lines) and not re.match(rf'^{fence}\s*$', lines[i]):
+                      body.append(lines[i]); i += 1
+                  j = 0
+                  while j < len(body) and re.match(r'^:[a-z-]+:', body[j]):
+                      j += 1
+                  cells.append("\n".join(body[j:]).strip())
+              i += 1
+          print("\n%%\n".join(cells))
+          PY
+          cat digests.txt
+          diff <(cat digests.txt) - <<'EOF'
+          84097a9e2a05e2a5
+          906afba0c357b78d
+          526ba3ff47d5feff
+          8c36ca18775408a5
+          6495be45e56f2560
+          EOF
+
+      - name: Build site
+        run: myst build --html
+
+      - name: Verify rendered widgets
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+
+          def widgets(doc):
+              found = []
+              def walk(n):
+                  if isinstance(n, dict):
+                      if n.get("type") == "anywidget":
+                          found.append(n)
+                      for v in n.values():
+                          walk(v)
+                  elif isinstance(n, list):
+                      for v in n:
+                          walk(v)
+              walk(doc)
+              return found
+
+          content = pathlib.Path("_build/site/content")
+          failures = []
+
+          def check(name, min_widgets, max_placeholders):
+              path = content / name
+              if not path.exists():
+                  failures.append(f"{name}: not built")
+                  return
+              raw = path.read_text()
+              found = widgets(json.loads(raw))
+              placeholders = raw.count("Wolfram widget not deployed")
+              cloud = [w for w in found
+                       if "wolframcloud.com" in (w.get("model") or {}).get("url", "")]
+              print(f"{name}: {len(found)} widget(s), {len(cloud)} cloud-backed, "
+                    f"{placeholders} placeholder(s)")
+              if len(cloud) < min_widgets:
+                  failures.append(f"{name}: expected >= {min_widgets} cloud widgets, got {len(cloud)}")
+              if placeholders > max_placeholders:
+                  failures.append(f"{name}: expected <= {max_placeholders} placeholders, got {placeholders}")
+
+          # Both cells resolve from the committed manifest; nothing may fall back.
+          check("classical-mechanics.json", min_widgets=2, max_placeholders=0)
+          # Two cloud-URL embeds, plus one deliberately undeployed local .nb.
+          check("notebook-embedding.json", min_widgets=2, max_placeholders=1)
+
+          if failures:
+              print("\nFAILED:", *failures, sep="\n  ")
+              sys.exit(1)
+          print("\nall checks passed")
+          PY

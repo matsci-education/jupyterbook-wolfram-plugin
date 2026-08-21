@@ -1,0 +1,17 @@
+# See docs at: https://mystmd.org/guide/frontmatter
+version: 1
+project:
+  id: jupyterbook-wolfram-plugin-demo
+  title: MyST Wolfram plugin
+  description: Interactive Wolfram Language widgets in MyST, rendered client-side from the Wolfram Cloud.
+  github: https://github.com/matsci-education/jupyterbook-wolfram-plugin
+  plugins:
+    # This repository is the plugin source, so it loads the local file.
+    # MyST only loads executable plugins from disk, so consuming projects copy
+    # wolfram.py into their own project and point here — see the README.
+    - type: executable
+      path: wolfram.py
+  exclude:
+    - README.md
+site:
+  template: book-theme
